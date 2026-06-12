@@ -64,6 +64,46 @@
             <n-button v-if="selectedId" secondary @click="publishSelected">发布</n-button>
           </div>
         </n-form>
+
+        <section v-if="selectedId" class="route-manager">
+          <header>
+            <h3>导览路线</h3>
+            <n-button size="small" type="primary" @click="createRoute">新建路线</n-button>
+          </header>
+          <div v-if="routes.length === 0" class="route-empty">
+            <span>暂无路线，点击「新建路线」创建第一条导览路线。</span>
+          </div>
+          <ul v-else class="route-list">
+            <li
+              v-for="route in routes"
+              :key="route.id"
+              :class="{ active: route.id === selectedRouteId }"
+            >
+              <div class="route-info" @click="selectRoute(route.id)">
+                <strong>{{ route.name }}</strong>
+                <span>{{ route.nodes.length }} 个节点</span>
+              </div>
+              <div class="route-actions">
+                <n-button
+                  size="small"
+                  quaternary
+                  @click="router.push(`/manage/tours/${route.id}`)"
+                >
+                  编辑节点
+                </n-button>
+                <n-button
+                  size="small"
+                  quaternary
+                  type="error"
+                  :disabled="routes.length <= 1"
+                  @click="deleteRoute(route.id)"
+                >
+                  删除
+                </n-button>
+              </div>
+            </li>
+          </ul>
+        </section>
       </section>
     </div>
   </section>
@@ -72,21 +112,25 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { useMessage } from 'naive-ui';
+import { useMessage, useDialog } from 'naive-ui';
 import ArtifactPicker from '@/components/editor/ArtifactPicker.vue';
 import ArtifactCard from '@/components/common/ArtifactCard.vue';
 import ExhibitionCard from '@/components/common/ExhibitionCard.vue';
 import { useArtifactStore } from '@/stores/artifact';
 import { useExhibitionStore } from '@/stores/exhibition';
-import type { Artifact, ExhibitionDraft } from '@/types';
+import { useTourStore } from '@/stores/tour';
+import type { Artifact, ExhibitionDraft, TourDraft } from '@/types';
 import { ExhibitionStatus, exhibitionStatusLabels } from '@/types';
 
 const router = useRouter();
 const message = useMessage();
+const dialog = useDialog();
 const artifactStore = useArtifactStore();
 const exhibitionStore = useExhibitionStore();
+const tourStore = useTourStore();
 
 const selectedId = ref(exhibitionStore.exhibitions[0]?.id ?? '');
+const selectedRouteId = ref('');
 const isCreating = ref(false);
 const draft = reactive<ExhibitionDraft>(emptyDraft());
 
@@ -95,6 +139,7 @@ const pickedArtifacts = computed<Artifact[]>(() =>
   draft.artifactIds.map((id) => artifactStore.getById(id)).filter((artifact): artifact is Artifact => Boolean(artifact))
 );
 const statusOptions = Object.values(ExhibitionStatus).map((value) => ({ label: exhibitionStatusLabels[value], value }));
+const routes = computed(() => (selectedId.value ? tourStore.byExhibitionId(selectedId.value) : []));
 
 watch(
   selected,
@@ -109,6 +154,8 @@ watch(
       backgroundMusicUrl: value.backgroundMusicUrl ?? '',
       status: value.status
     });
+    const exhibitionRoutes = tourStore.byExhibitionId(value.id);
+    selectedRouteId.value = exhibitionRoutes[0]?.id ?? '';
   },
   { immediate: true }
 );
@@ -145,6 +192,13 @@ async function saveExhibition() {
     const created = await exhibitionStore.createExhibition({ ...draft, artifactIds: [...draft.artifactIds] });
     selectedId.value = created.id;
     isCreating.value = false;
+    const defaultRoute: TourDraft = {
+      exhibitionId: created.id,
+      name: '默认导览路线',
+      nodes: []
+    };
+    const route = await tourStore.createTour(defaultRoute);
+    selectedRouteId.value = route.id;
     message.success('展览已创建');
     return;
   }
@@ -167,6 +221,42 @@ async function deleteSelected() {
   isCreating.value = !selectedId.value;
   Object.assign(draft, selected.value ?? emptyDraft());
   message.success('展览已删除');
+}
+
+function selectRoute(routeId: string) {
+  selectedRouteId.value = routeId;
+}
+
+async function createRoute() {
+  if (!selectedId.value) return;
+  const routeCount = routes.value.length;
+  const draft: TourDraft = {
+    exhibitionId: selectedId.value,
+    name: `路线 ${routeCount + 1}`,
+    nodes: []
+  };
+  const created = await tourStore.createTour(draft);
+  selectedRouteId.value = created.id;
+  message.success('路线已创建');
+}
+
+async function deleteRoute(routeId: string) {
+  if (routes.value.length <= 1) {
+    message.warning('至少保留一条导览路线');
+    return;
+  }
+  dialog.warning({
+    title: '确认删除路线',
+    content: '删除后该路线下的所有节点都将被清除，无法恢复。',
+    positiveText: '删除',
+    negativeText: '取消',
+    onPositiveClick: async () => {
+      await tourStore.deleteTour(routeId);
+      const remaining = tourStore.byExhibitionId(selectedId.value);
+      selectedRouteId.value = remaining[0]?.id ?? '';
+      message.success('路线已删除');
+    }
+  });
 }
 </script>
 
@@ -234,5 +324,83 @@ async function deleteSelected() {
   .field-grid {
     grid-template-columns: 1fr;
   }
+}
+
+.route-manager {
+  display: grid;
+  gap: 14px;
+  padding-top: 18px;
+  border-top: 1px solid rgba(23, 63, 53, 0.12);
+}
+
+.route-manager > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.route-manager h3 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 22px;
+}
+
+.route-empty {
+  padding: 18px;
+  color: rgba(31, 46, 41, 0.58);
+  text-align: center;
+  background: rgba(23, 63, 53, 0.04);
+  border-radius: 8px;
+}
+
+.route-list {
+  display: grid;
+  gap: 10px;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.route-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  background: #fbf5e8;
+  border: 1px solid rgba(23, 63, 53, 0.14);
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.route-list li:hover {
+  border-color: rgba(23, 63, 53, 0.32);
+}
+
+.route-list li.active {
+  background: #ecf5ef;
+  border-color: var(--museum-green);
+  box-shadow: 0 0 0 3px rgba(23, 63, 53, 0.08);
+}
+
+.route-info {
+  display: grid;
+  gap: 2px;
+}
+
+.route-info strong {
+  font-size: 15px;
+}
+
+.route-info span {
+  color: rgba(31, 46, 41, 0.58);
+  font-size: 12px;
+}
+
+.route-actions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
 }
 </style>

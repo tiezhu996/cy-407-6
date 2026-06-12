@@ -6,6 +6,13 @@
         <p>按展品组织自动播放路线，为每个节点设置相机位置、目标点、过渡动画和讲解文字。</p>
       </div>
       <div class="tour-actions">
+        <n-select
+          v-model:value="localTourId"
+          :options="routeOptions"
+          placeholder="选择路线"
+          style="min-width: 220px"
+          @update:value="onRouteSwitch"
+        />
         <n-input v-model:value="tourName" placeholder="导览名称" />
         <n-button type="primary" @click="saveTourName">保存名称</n-button>
         <n-button secondary @click="addNode">添加节点</n-button>
@@ -54,14 +61,20 @@ const tourStore = useTourStore();
 
 const selectedNodeId = ref('');
 const tourName = ref('');
+const localTourId = ref('');
 
 const tour = computed<Tour | undefined>(() => {
-  const id = String(route.params.id ?? '');
+  const id = localTourId.value || String(route.params.id ?? '');
   return tourStore.getById(id) ?? tourStore.tours[0];
 });
 
 const exhibition = computed(() => (tour.value ? exhibitionStore.getById(tour.value.exhibitionId) : undefined));
 const selectedNode = computed(() => tour.value?.nodes.find((node) => node.id === selectedNodeId.value));
+const siblingRoutes = computed<Tour[]>(() => {
+  if (!tour.value) return [];
+  return tourStore.byExhibitionId(tour.value.exhibitionId);
+});
+const routeOptions = computed(() => siblingRoutes.value.map((r) => ({ label: r.name, value: r.id })));
 
 watch(
   tour,
@@ -69,12 +82,24 @@ watch(
     if (!value) return;
     tourName.value = value.name;
     selectedNodeId.value = value.nodes[0]?.id ?? '';
+    if (!localTourId.value) {
+      localTourId.value = value.id;
+    }
     if (route.params.id !== value.id) {
       void router.replace(`/manage/tours/${value.id}`);
     }
   },
   { immediate: true }
 );
+
+function onRouteSwitch(tourId: string) {
+  if (!tourId) return;
+  localTourId.value = tourId;
+  const target = tourStore.getById(tourId);
+  if (target && route.params.id !== tourId) {
+    void router.replace(`/manage/tours/${tourId}`);
+  }
+}
 
 async function saveTourName() {
   if (!tour.value || !tourName.value.trim()) return;
@@ -118,7 +143,7 @@ async function removeNode(nodeId: string) {
 
 .tour-actions {
   display: grid;
-  grid-template-columns: minmax(180px, 280px) auto auto;
+  grid-template-columns: minmax(200px, 1fr) minmax(180px, 280px) auto auto;
   gap: 10px;
 }
 

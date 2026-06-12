@@ -7,7 +7,15 @@
       </div>
       <div class="gallery-actions">
         <n-tag :bordered="false">{{ exhibition.curator }}</n-tag>
-        <n-button secondary @click="toggleTour">{{ isTouring ? '暂停导览' : '自动导览' }}</n-button>
+        <n-select
+          v-model:value="selectedRouteId"
+          :options="routeOptions"
+          :disabled="routes.length === 0"
+          placeholder="选择导览路线"
+          style="width: 220px"
+          @update:value="onRouteChange"
+        />
+        <n-button secondary @click="toggleTour" :disabled="!activeTour">{{ isTouring ? '暂停导览' : '自动导览' }}</n-button>
       </div>
     </div>
 
@@ -63,6 +71,7 @@ const containerRef = ref<HTMLElement | null>(null);
 const selectedArtifactId = ref<string | undefined>();
 const activeNarration = ref('');
 const isTouring = ref(false);
+const selectedRouteId = ref('');
 const raycaster = new THREE.Raycaster();
 const pointer = new THREE.Vector2();
 const three = useThreeScene(containerRef, { cameraPosition: [5.5, 3.4, 8.2] });
@@ -81,12 +90,36 @@ const artifacts = computed<Artifact[]>(() => {
 });
 
 const selectedArtifact = computed(() => artifactStore.getById(selectedArtifactId.value ?? ''));
-const activeTour = computed<Tour | undefined>(() => {
-  if (!exhibition.value) return undefined;
-  return tourStore.byExhibitionId(exhibition.value.id)[0];
+const routes = computed<Tour[]>(() => {
+  if (!exhibition.value) return [];
+  return tourStore.byExhibitionId(exhibition.value.id);
 });
+const routeOptions = computed(() => routes.value.map((r) => ({ label: r.name, value: r.id })));
+const activeTour = computed<Tour | undefined>(() => tourStore.getById(selectedRouteId.value));
 
 const sceneKey = computed(() => `${three.ready.value}-${exhibition.value?.id}-${artifacts.value.map((item) => item.id).join('|')}`);
+
+watch(
+  routes,
+  (value) => {
+    if (value.length === 0) {
+      selectedRouteId.value = '';
+      return;
+    }
+    if (!value.find((r) => r.id === selectedRouteId.value)) {
+      selectedRouteId.value = value[0].id;
+    }
+  },
+  { immediate: true }
+);
+
+function onRouteChange() {
+  if (isTouring.value && player) {
+    player.stop();
+    isTouring.value = false;
+    activeNarration.value = '';
+  }
+}
 
 function onSceneReady(element: HTMLElement) {
   containerRef.value = element;
